@@ -15,7 +15,8 @@ namespace StatusEffectsFramework
         /// </summary>
         public static async Awaitable WaitUntil(Func<bool> condition, CancellationToken cancellationToken)
         {
-            while (!condition() && !cancellationToken.IsCancellationRequested)
+            // Token checked first so the condition isn't called again once its owner has stopped, matching UniTask.WaitUntil.
+            while (!cancellationToken.IsCancellationRequested && !condition())
                 await Awaitable.NextFrameAsync();
         }
 

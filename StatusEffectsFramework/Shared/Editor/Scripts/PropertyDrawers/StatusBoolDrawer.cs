@@ -170,15 +170,14 @@ namespace StatusEffectsFramework.Editor
 
                 @event.menu.AppendAction("Paste", (action) =>
                 {
-                    foreach (var target in property.serializedObject.targetObjects)
-                    {
-                        StatusBool pastedValue = new(false);
-                        EditorJsonUtility.FromJsonOverwrite(EditorGUIUtility.systemCopyBuffer, pastedValue);
-                        property.GetParent(target).SetValue(property.name, pastedValue);
-                        EditorUtility.SetDirty(target);
-                        AssetDatabase.SaveAssetIfDirty(target);
-                    }
-                }, canParse ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+                    StatusBool pastedValue = new(false);
+                    EditorJsonUtility.FromJsonOverwrite(EditorGUIUtility.systemCopyBuffer, pastedValue);
+
+                    // Written through the serialized object, for every target at once, so the paste can be undone,
+                    // is recorded as a prefab instance override, and marks scenes dirty.
+                    property.boxedValue = pastedValue;
+                    property.serializedObject.ApplyModifiedProperties();
+                }, canParse && property.editable ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
 
                 @event.menu.AppendSeparator();
             }));

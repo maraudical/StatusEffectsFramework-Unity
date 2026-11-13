@@ -203,26 +203,21 @@ namespace StatusEffectsFramework.Editor
                     canParse = false;
                 }
 
-                @event.menu.AppendAction("Paste", (action) => 
+                @event.menu.AppendAction("Paste", (action) =>
                 {
-                    foreach (var target in property.serializedObject.targetObjects)
+                    object pastedValue = property.GetPropertyType() switch
                     {
-                        if (property.GetPropertyType() == typeof(StatusFloat))
-                        {
-                            StatusFloat pastedValue = new(0);
-                            EditorJsonUtility.FromJsonOverwrite(EditorGUIUtility.systemCopyBuffer, pastedValue);
-                            property.GetParent(target).SetValue(property.name, pastedValue);
-                        }
-                        else
-                        {
-                            StatusInt pastedValue = new(0);
-                            EditorJsonUtility.FromJsonOverwrite(EditorGUIUtility.systemCopyBuffer, pastedValue);
-                            property.GetParent(target).SetValue(property.name, pastedValue);
-                        }
-                        EditorUtility.SetDirty(target);
-                        AssetDatabase.SaveAssetIfDirty(target);
-                    }
-                }, canParse ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+                        var type when type == typeof(StatusFloat) => new StatusFloat(0),
+                        var type when type == typeof(StatusInt) => new StatusInt(0),
+                        var type => throw new System.InvalidOperationException($"{nameof(StatusNumericDrawer)} can't paste into a {type}.")
+                    };
+                    EditorJsonUtility.FromJsonOverwrite(EditorGUIUtility.systemCopyBuffer, pastedValue);
+
+                    // Written through the serialized object, for every target at once, so the paste can be undone,
+                    // is recorded as a prefab instance override, and marks scenes dirty.
+                    property.boxedValue = pastedValue;
+                    property.serializedObject.ApplyModifiedProperties();
+                }, canParse && property.editable ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
 
                 @event.menu.AppendSeparator();
             }));

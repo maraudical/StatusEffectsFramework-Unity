@@ -3,6 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEngine;
+using System.Linq;
 #if ADDRESSABLES
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
@@ -129,9 +130,14 @@ namespace StatusEffectsFramework.Editor
 
         private static void GenerateCore(StatusRegistryManifest manifest, bool allowGroupChanges)
         {
-            // A source that can't be found, such as a deleted group, leaves the registrants as they were.
-            if (!TryFindRegistrants(manifest, out var registrants))
+            // Setting the list would drop the empty slots of one still being picked by hand.
+            if (manifest.Source == ContentSource.Explicit)
                 return;
+
+            // A source that can't be found lists nothing, rather than registrants it may no longer hold.
+            bool found = TryFindRegistrants(manifest, out var registrants, out var problem);
+            if (!found)
+                Debug.LogWarning($"{AssetDatabase.GetAssetPath(manifest)} lists no registrants, since {problem}", manifest);
 
             if (manifest.SetRegistrants(registrants))
             {
@@ -139,24 +145,28 @@ namespace StatusEffectsFramework.Editor
                 AssetDatabase.SaveAssetIfDirty(manifest);
             }
 
-            if (allowGroupChanges)
+            if (found && allowGroupChanges)
                 ShipWithContent(manifest);
         }
 
         /// <summary>
-        /// The registrants <paramref name="manifest"/>'s source holds. Fails for an explicit manifest, or a source that
-        /// isn't set or can't be found.
+        /// The registrants <paramref name="manifest"/>'s source holds, which for an explicit manifest is its own list.
+        /// Fails with an empty list for a source that isn't set or can't be found, and <paramref name="problem"/> says which.
         /// </summary>
-        internal static bool TryFindRegistrants(StatusRegistryManifest manifest, out List<Registrant> registrants)
+        internal static bool TryFindRegistrants(StatusRegistryManifest manifest, out List<Registrant> registrants, out string problem)
         {
             registrants = new List<Registrant>();
+            problem = null;
             switch (manifest.Source)
             {
                 case ContentSource.Folder:
                 {
                     var folder = GetFolder(manifest);
                     if (!AssetDatabase.IsValidFolder(folder))
+                    {
+                        problem = $"the folder {folder} doesn't exist. Pick another folder.";
                         return false;
+                    }
 
                     foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(Registrant)}", new[] { folder }))
                         AddRegistrant(registrants, AssetDatabase.GUIDToAssetPath(guid));
@@ -165,7 +175,15 @@ namespace StatusEffectsFramework.Editor
                 case ContentSource.AssetBundle:
                 {
                     if (string.IsNullOrEmpty(manifest.AssetBundleName))
+                    {
+                        problem = "no AssetBundle is selected. Select the AssetBundle whose registrants it lists.";
                         return false;
+                    }
+                    if (!AssetBundleExists(manifest.AssetBundleName))
+                    {
+                        problem = $"the AssetBundle {manifest.AssetBundleName} doesn't exist. Select another AssetBundle.";
+                        return false;
+                    }
 
                     // The implicit name includes AssetBundle names set on a parent folder.
                     foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(Registrant)}"))
@@ -180,17 +198,39 @@ namespace StatusEffectsFramework.Editor
                 case ContentSource.AddressableGroup:
                 {
                     var settings = AddressableAssetSettingsDefaultObject.Settings;
+                    if (!settings)
+                    {
+                        problem = "the project has no Addressables settings. Create them in the Addressables Groups window.";
+                        return false;
+                    }
+                    if (string.IsNullOrEmpty(manifest.AddressableGroupGuid))
+                    {
+                        problem = "no Addressable group is selected. Select the group whose registrants it lists.";
+                        return false;
+                    }
                     var group = FindGroup(settings, manifest.AddressableGroupGuid);
                     if (!group)
+                    {
+                        problem = "its Addressable group no longer exists. Select another group.";
                         return false;
+                    }
 
                     foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(Registrant)}"))
                         if (settings.FindAssetEntry(guid, includeImplicit: true)?.parentGroup == group)
                             AddRegistrant(registrants, AssetDatabase.GUIDToAssetPath(guid));
                     return true;
                 }
+#else
+                case ContentSource.AddressableGroup:
+                    problem = "Addressables isn't installed, so it can't list a group's registrants. Pick another source.";
+                    return false;
 #endif
+                case ContentSource.Explicit:
+                    // Its registrants are picked by hand, so they are already the ones it holds.
+                    registrants.AddRange(manifest.Registrants);
+                    return true;
                 default:
+                    problem = $"its source {manifest.Source} isn't recognised. Pick another source.";
                     return false;
             }
 
@@ -248,6 +288,12 @@ namespace StatusEffectsFramework.Editor
         internal static string GetManifestFolder(StatusRegistryManifest manifest)
         {
             return Path.GetDirectoryName(AssetDatabase.GetAssetPath(manifest))?.Replace('\\', '/') ?? "Assets";
+        }
+
+        // Names stay until Remove Unused Names is used, even with no assets left in them.
+        internal static bool AssetBundleExists(string bundleName)
+        {
+            return AssetDatabase.GetAllAssetBundleNames().Contains(bundleName);
         }
 #if ADDRESSABLES
 

@@ -17,6 +17,7 @@ namespace StatusEffectsFramework.Editor
         {
             var manifest = (StatusRegistryManifest)target;
             var sourceProperty = serializedObject.FindProperty("m_Source");
+            var regenerateProperty = serializedObject.FindProperty("m_RegenerateAutomatically");
             var groupProperty = serializedObject.FindProperty("m_AddressableGroupGuid");
             var bundleProperty = serializedObject.FindProperty("m_AssetBundleName");
             var folderProperty = serializedObject.FindProperty("m_Folder");
@@ -27,13 +28,15 @@ namespace StatusEffectsFramework.Editor
             // Every element is made before any callback is registered, since the callbacks refresh all of them.
             #region Source
             // Addressable Group is only offered with Addressables, but a manifest that already uses it keeps showing it.
-            var sources = new List<ContentSource>();
+            var sources = new List<ContentSource>
+            {
 #if ADDRESSABLES
-            sources.Add(ContentSource.AddressableGroup);
+                ContentSource.AddressableGroup,
 #endif
-            sources.Add(ContentSource.AssetBundle);
-            sources.Add(ContentSource.Folder);
-            sources.Add(ContentSource.Explicit);
+                ContentSource.AssetBundle,
+                ContentSource.Folder,
+                ContentSource.Explicit
+            };
             var source = (ContentSource)sourceProperty.intValue;
             if (!sources.Contains(source))
                 sources.Insert(0, source);
@@ -84,35 +87,24 @@ namespace StatusEffectsFramework.Editor
             #endregion
 
             #region Folder
-            //TEST DELETE THESE
-            root.Add(new IntegerField("tenst"));
-            root.Add(new PropertyField(folderProperty));
-
-
-            var folderRow = new VisualElement();
-            folderRow.style.flexDirection = FlexDirection.Row;
-            root.Add(folderRow);
-
-            // Shows which folder is used, disabled until another one is picked.
+            // Shows which folder is used, with its text disabled until another one is picked. The folder and reset buttons go
+            // inside the field once the callbacks below exist.
             var folderField = new TextField("Folder")
             {
                 isDelayed = true,
                 tooltip = "The folder whose registrants are listed, subfolders included. Until another folder is picked, it is the folder this manifest is in.",
             };
-            folderField.style.flexGrow = 1;
-            folderField.style.flexShrink = 1;
             folderField.AddToClassList(BaseField<string>.alignedFieldUssClassName);
-            folderRow.Add(folderField);
+            root.Add(folderField);
 
             var resetFolderButton = new Button(EditorGUIUtility.IconContent("Refresh").image as Texture2D)
             {
                 tooltip = "Use the folder this manifest is in.",
             };
             EditorPathUtility.StyleIconButton(resetFolderButton);
-            folderRow.Add(resetFolderButton);
             #endregion
 
-            var regenerateField = new PropertyField(serializedObject.FindProperty("m_RegenerateAutomatically"), "Regenerate Automatically")
+            var regenerateField = new PropertyField(regenerateProperty, "Regenerate Automatically")
             {
                 tooltip = "Regenerates when its content changes and before player and Addressables builds.",
             };
@@ -173,15 +165,17 @@ namespace StatusEffectsFramework.Editor
                 RefreshHelp();
             });
             folderField.RegisterValueChangedCallback(evt => SetFolder(evt.newValue.Trim().Replace('\\', '/').TrimEnd('/')));
-            folderRow.Insert(1, EditorPathUtility.CreateFolderButton(() => StatusRegistryManifestGenerator.GetFolder(manifest),
-                relativePath => SetFolder(string.IsNullOrEmpty(relativePath) ? "Assets" : "Assets/" + relativePath)));
+            EditorPathUtility.AddFolderButton(folderField, () => StatusRegistryManifestGenerator.GetFolder(manifest),
+                relativePath => SetFolder(string.IsNullOrEmpty(relativePath) ? "Assets" : "Assets/" + relativePath));
+            folderField.Add(resetFolderButton);
             resetFolderButton.clicked += () => SetFolder(string.Empty);
             generateButton.clicked += () =>
             {
                 serializedObject.ApplyModifiedProperties();
                 StatusRegistryManifestGenerator.Generate(manifest);
+                // Not RefreshItems, which would bind the old item count to the new, possibly shorter, list. The list's
+                // binding redraws it once it sees the new size.
                 serializedObject.Update();
-                registrantsList.RefreshItems();
                 RefreshHelp();
             };
             #endregion
@@ -205,7 +199,7 @@ namespace StatusEffectsFramework.Editor
                 groupField.style.display = Display(current == ContentSource.AddressableGroup);
 #endif
                 bundleField.style.display = Display(current == ContentSource.AssetBundle);
-                folderRow.style.display = Display(current == ContentSource.Folder);
+                folderField.style.display = Display(current == ContentSource.Folder);
                 regenerateField.style.display = Display(!isExplicit);
                 generateButton.style.display = Display(!isExplicit);
                 registrantsList.showAddRemoveFooter = isExplicit;
@@ -216,8 +210,9 @@ namespace StatusEffectsFramework.Editor
 
             void RefreshFolder()
             {
+                // Only the text is disabled, since disabling the field would disable the buttons inside it too.
                 bool custom = !string.IsNullOrEmpty(folderProperty.stringValue);
-                folderField.SetEnabled(custom);
+                folderField.Q(TextField.textInputUssName).SetEnabled(custom);
                 folderField.SetValueWithoutNotify(custom ? folderProperty.stringValue : $"Manifest Folder ({StatusRegistryManifestGenerator.GetManifestFolder(manifest)})");
                 resetFolderButton.style.display = Display(custom);
                 RefreshHelp();
@@ -240,7 +235,7 @@ namespace StatusEffectsFramework.Editor
                         if (string.IsNullOrEmpty(groupProperty.stringValue))
                             return ("Select the group whose registrants this manifest lists.", HelpBoxMessageType.Info);
                         if (!StatusRegistryManifestGenerator.FindGroup(settings, groupProperty.stringValue))
-                            return ("The selected group no longer exists, so the registrants stay as they are. Select another group.", HelpBoxMessageType.Warning);
+                            return ("The selected group no longer exists, so regenerating clears the registrants. Select another group.", HelpBoxMessageType.Warning);
                         break;
 #else
                         return ("Addressables isn't installed, so this manifest can't be filled from a group. Pick another source.", HelpBoxMessageType.Warning);
@@ -250,11 +245,13 @@ namespace StatusEffectsFramework.Editor
                             return ("No AssetBundle names are set yet. Set one at the bottom of an asset's or folder's Inspector.", HelpBoxMessageType.Info);
                         if (string.IsNullOrEmpty(bundleProperty.stringValue))
                             return ("Select the AssetBundle whose registrants this manifest lists.", HelpBoxMessageType.Info);
+                        if (!StatusRegistryManifestGenerator.AssetBundleExists(bundleProperty.stringValue))
+                            return ($"The AssetBundle {bundleProperty.stringValue} no longer exists, so regenerating clears the registrants. Select another AssetBundle.", HelpBoxMessageType.Warning);
                         break;
                     case ContentSource.Folder:
                         var folder = StatusRegistryManifestGenerator.GetFolder(manifest);
                         if (!AssetDatabase.IsValidFolder(folder))
-                            return ($"The folder {folder} doesn't exist, so the registrants stay as they are.", HelpBoxMessageType.Warning);
+                            return ($"The folder {folder} doesn't exist, so regenerating clears the registrants. Pick another folder.", HelpBoxMessageType.Warning);
                         break;
                 }
 

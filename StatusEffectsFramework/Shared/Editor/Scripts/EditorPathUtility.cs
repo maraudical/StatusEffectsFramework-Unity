@@ -11,6 +11,20 @@ namespace StatusEffectsFramework.Editor
     internal static class EditorPathUtility
     {
         /// <summary>
+        /// Adds a folder button inside <paramref name="field"/>, after its input. See <see cref="CreateFolderButton"/>.
+        /// </summary>
+        /// <remarks>
+        /// Fields in an Inspector are given a negative right margin that a button next to the field wouldn't have, so a button
+        /// inside the field is what lines up with it both there and in the Project Settings window.
+        /// </remarks>
+        internal static Button AddFolderButton(TextField field, Func<string> startFolder, Action<string> onSelected)
+        {
+            var button = CreateFolderButton(startFolder, onSelected);
+            field.Add(button);
+            return button;
+        }
+
+        /// <summary>
         /// A small folder button for the end of a path field. It opens a folder dialog at <paramref name="startFolder"/> and
         /// passes the selected folder, relative to the Assets folder, to <paramref name="onSelected"/>. Folders outside Assets
         /// are refused.
@@ -34,15 +48,16 @@ namespace StatusEffectsFramework.Editor
         }
 
         /// <summary>
-        /// Sizes a button with only an icon to sit at the end of a field, like <see cref="CreateFolderButton"/>.
+        /// Sizes a button with only an icon to sit inside a field after its input, like <see cref="CreateFolderButton"/>.
         /// </summary>
         internal static void StyleIconButton(Button button)
         {
             button.style.width = 19;
-            button.style.marginLeft = -2;
-            button.style.marginRight = 3;
-            button.style.marginBottom = 1;
-            button.style.marginTop = 1;
+            button.style.flexShrink = 0;
+            button.style.marginLeft = 1;
+            button.style.marginRight = 0;
+            button.style.marginBottom = 0;
+            button.style.marginTop = 0;
             button.style.paddingBottom = 0;
             button.style.paddingLeft = 0;
             button.style.paddingRight = 2;

@@ -22,14 +22,14 @@ namespace StatusEffectsFramework
 
         IEnumerable<StatusEffect> IStatusManager.StatusEffects => StatusEffects;
         /// <inheritdoc/>
-        public IEnumerable<StatusEffect> StatusEffects => m_StatusEffects?.Values ?? Enumerable.Empty<StatusEffect>();
+        public IEnumerable<StatusEffect> StatusEffects => m_StatusEffects.Values;
         
-        private Dictionary<uint, StatusEffect> m_StatusEffects;
-        
+        private readonly Dictionary<uint, StatusEffect> m_StatusEffects = new();
+
         private uint m_AvailableId;
 
 #if UNITY_EDITOR
-        [SerializeField] private List<StatusEffect> m_EditorOnlyEffects;
+        [SerializeField] private List<StatusEffect> m_EditorOnlyEffects = new();
 
 #endif
         // Conditions can add status effects that have conditions of their own, so a cycle (such as an
@@ -37,11 +37,30 @@ namespace StatusEffectsFramework
         private const int k_MaxConditionDepth = 16;
         // Set in OnDestroy so modules and Stopped handlers can't add effects that would never be stopped.
         private bool m_Destroying;
+        // Unity only calls OnDestroy after Awake, so effects added before that (on a GameObject that starts inactive)
+        // aren't started until Awake. Otherwise destroying it without ever activating it would leave their timers
+        // running and their modules enabled with nothing to stop them.
+        private bool m_Initialized;
 
         private void Awake()
         {
-            m_AvailableId = 0;
-            m_StatusEffects = new();
+            m_Initialized = true;
+
+            // A copy, since starting an effect can remove effects, such as a timer with nothing left.
+            foreach (var statusEffect in m_StatusEffects.Values.ToList())
+            {
+                if (!m_StatusEffects.TryGetValue(statusEffect.Id, out var existingEffect) || existingEffect != statusEffect)
+                    continue;
+
+                try
+                {
+                    statusEffect.Start(this);
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception, this);
+                }
+            }
         }
 
         private void OnDestroy()
@@ -49,9 +68,6 @@ namespace StatusEffectsFramework
             // Nothing else stops timers or disables modules when the manager goes away. Each effect is stopped on its
             // own so one that throws doesn't leave the rest running. Removal isn't reported, since the manager is gone.
             m_Destroying = true;
-
-            if (m_StatusEffects == null)
-                return;
 
             // A copy, since a module can remove other effects while it is disabled.
             foreach (var statusEffect in m_StatusEffects.Values.ToList())
@@ -232,7 +248,8 @@ namespace StatusEffectsFramework
 #endif
             StatusEffectAction?.Invoke(statusEffect, StatusEffectsFramework.StatusEffectAction.AddedStatusEffect, 0, stacks);
             // Not listening to Ended: the authority decides when a mirrored effect ends.
-            statusEffect.Start(this);
+            if (m_Initialized)
+                statusEffect.Start(this);
 
             return statusEffect;
         }
@@ -476,22 +493,18 @@ namespace StatusEffectsFramework
                             || !timer.CanCompareTimeRemaining(oldStatusEffect.Timer))
                             goto case NonStackingBehaviour.TakeHighestDuration;
 
-                        // The new duration divides by base value, so neither can be 0.
-                        if (statusEffectData.BaseValue == 0 || oldData.BaseValue == 0)
-                        {
-                            Debug.LogError($"Dropped adding {statusEffectData} because {nameof(NonStackingBehaviour.MatchHighestValue)} can't combine with a {nameof(StatusEffectData)} that has a base value of 0.");
-                            return null;
-                        }
-
                         float baseValue = Mathf.Abs(statusEffectData.BaseValue);
                         float oldBaseValue = Mathf.Abs(oldData.BaseValue);
                         // Find which effect is highest value.
-                        StatusEffectData highestValueData = baseValue < oldBaseValue ? oldData : statusEffectData;
-                        float highestValueDuration = baseValue < oldBaseValue ? oldTimeRemaining : durationValue;
-                        StatusEffectData lowestValueData = baseValue < oldBaseValue ? statusEffectData : oldData;
-                        float lowestValueDuration = baseValue < oldBaseValue ? durationValue : oldTimeRemaining;
-                        // Calculate the new duration = d1 + d2 / (v1 / v2).
-                        durationValue = highestValueDuration + lowestValueDuration / (Mathf.Abs(highestValueData.BaseValue) / Mathf.Abs(lowestValueData.BaseValue));
+                        bool oldIsHighest = baseValue < oldBaseValue;
+                        StatusEffectData highestValueData = oldIsHighest ? oldData : statusEffectData;
+                        float highestValue = oldIsHighest ? oldBaseValue : baseValue;
+                        float highestValueDuration = oldIsHighest ? oldTimeRemaining : durationValue;
+                        float lowestValue = oldIsHighest ? baseValue : oldBaseValue;
+                        float lowestValueDuration = oldIsHighest ? durationValue : oldTimeRemaining;
+                        // The new duration = d1 + d2 * v2 / v1. Equal base values were handled above, so the
+                        // highest value is never 0. A lowest value of 0 just adds no time.
+                        durationValue = highestValueDuration + lowestValueDuration * lowestValue / highestValue;
                         statusEffectData = highestValueData;
                         flagForRemoval = oldStatusEffect;
                         break;
@@ -650,8 +663,9 @@ namespace StatusEffectsFramework
                     var addedEffect = statusEffect;
                     timer.Ended += () => RemoveStatusEffect(addedEffect);
                 }
-                // Enables modules, then starts the timer.
-                statusEffect.Start(this);
+                // Enables modules, then starts the timer. Before Awake, Awake starts it instead.
+                if (m_Initialized)
+                    statusEffect.Start(this);
             }
             
             // Return the effect in case it is wanted for other reference.

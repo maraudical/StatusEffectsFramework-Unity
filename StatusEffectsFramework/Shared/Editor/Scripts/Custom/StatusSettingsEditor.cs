@@ -261,25 +261,18 @@ namespace StatusEffectsFramework.Editor
             AddPathField(defaultDynamicEffectsPathProperty);
             AddPathField(defaultStatusEventsPathProperty);
 
+            // A TextField rather than a PropertyField, which only makes its field once bound, so the button can go inside it.
             void AddPathField(SerializedProperty property)
             {
-                var group = new VisualElement();
-                group.style.flexDirection = FlexDirection.Row;
-                pathsBox.Add(group);
-                var field = new PropertyField();
-                field.style.flexGrow = 1;
+                var field = new TextField(property.displayName) { tooltip = property.tooltip };
+                field.AddToClassList(BaseField<string>.alignedFieldUssClassName);
                 field.BindProperty(property);
-                group.Add(field);
-                group.Add(MakePathButton(property));
-            }
-
-            Button MakePathButton(SerializedProperty property)
-            {
-                return EditorPathUtility.CreateFolderButton(() => "Assets", relativePath =>
+                EditorPathUtility.AddFolderButton(field, () => "Assets", relativePath =>
                 {
                     property.stringValue = relativePath;
                     property.serializedObject.ApplyModifiedProperties();
                 });
+                pathsBox.Add(field);
             }
 
             var groupList = new ListView();

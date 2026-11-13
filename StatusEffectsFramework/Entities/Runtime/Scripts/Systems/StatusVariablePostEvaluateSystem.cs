@@ -74,6 +74,10 @@ namespace StatusEffectsFramework.Entities
                 var enumerator = new ChunkEntityEnumerator(useEnabledMask, chunkEnabledMask, chunk.Count);
                 while (enumerator.NextEntityIndex(out var i))
                 {
+                    // Cleared per entity rather than for the whole chunk, so entities the query
+                    // filtered out (e.g. Simulate disabled) keep their pending update.
+                    chunk.SetComponentEnabled(ref StatusVariablePostEvaluateUpdateHandle, i, false);
+
                     var statusEffects = statusEffectsAccessor[i];
                     var statusFloats = statusFloatsAccessor.GetReadOnly(i);
                     var statusInts = statusIntsAccessor.GetReadOnly(i);
@@ -120,8 +124,6 @@ namespace StatusEffectsFramework.Entities
                             statusBoolsAccessor.GetReadWrite(i).ElementAt(v).PostEvaluationValue = value;
                     }
                 }
-
-                chunk.SetComponentEnabledForAll(ref StatusVariablePostEvaluateUpdateHandle, false);
             }
         }
     }

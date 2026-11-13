@@ -163,22 +163,18 @@ namespace StatusEffectsFramework.Entities
                                 || (request.Timing is StatusEffectTiming.Event && request.EventId != oldStatusEffect.EventId))
                                 goto case NonStackingBehaviour.TakeHighestDuration;
 
-                            // The new duration divides by base value, so neither can be 0.
-                            if (data.BaseValue == 0 || oldData.BaseValue == 0)
-                            {
-                                UnityEngine.Debug.LogError($"Dropped a request to add the status effect with id \"{data.Id}\" because {nameof(NonStackingBehaviour.MatchHighestValue)} can't combine with a {nameof(StatusEffectData)} that has a base value of 0.");
-                                return;
-                            }
-
                             float baseValue = math.abs(data.BaseValue);
                             float oldBaseValue = math.abs(oldData.BaseValue);
                             // Find which effect is highest value.
-                            ref var highestValueData = ref baseValue < oldBaseValue ? ref oldData : ref data;
-                            float highestValueDuration = baseValue < oldBaseValue ? oldTimeRemaining : request.Duration;
-                            ref var lowestValueData = ref baseValue < oldBaseValue ? ref data : ref oldData;
-                            float lowestValueDuration = baseValue < oldBaseValue ? request.Duration : oldTimeRemaining;
-                            // Calculate the new duration = d1 + d2 / (v1 / v2).
-                            request.Duration = highestValueDuration + lowestValueDuration / (math.abs(highestValueData.BaseValue) / math.abs(lowestValueData.BaseValue));
+                            bool oldIsHighest = baseValue < oldBaseValue;
+                            ref var highestValueData = ref oldIsHighest ? ref oldData : ref data;
+                            float highestValue = oldIsHighest ? oldBaseValue : baseValue;
+                            float highestValueDuration = oldIsHighest ? oldTimeRemaining : request.Duration;
+                            float lowestValue = oldIsHighest ? baseValue : oldBaseValue;
+                            float lowestValueDuration = oldIsHighest ? request.Duration : oldTimeRemaining;
+                            // The new duration = d1 + d2 * v2 / v1. Equal base values were handled above, so the
+                            // highest value is never 0. A lowest value of 0 just adds no time.
+                            request.Duration = highestValueDuration + lowestValueDuration * lowestValue / highestValue;
                             data = ref highestValueData;
                             flagForRemoval = oldStatusEffectIndex;
                             break;
